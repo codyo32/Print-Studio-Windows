@@ -29,6 +29,11 @@ struct PrintSession: Identifiable {
     var contrast: Double = 0
     var saturation: Double = 0
     var logText = ""
+    var pdfPageCount = 0
+    var pdfPage = 1
+    var pdfRange = ""
+    var pdfFilter: PageFilter = .all
+    var pdfReverse = false
     /// Settings to apply the next time this tab is shown (a reprint that finished opening while another tab was showing).
     var pendingApply: [String: String]?
 }
@@ -149,8 +154,28 @@ final class AppState: ObservableObject {
     private var gamutWork: DispatchWorkItem?
     private var gamutGen = 0
 
+    // PDF
+    @Published var pdfEnabled: Bool = false {
+        didSet { UserDefaults.standard.set(pdfEnabled, forKey: "pdfEnabled") }
+    }
+    @Published var pdfPageCount = 0
+    @Published var pdfPage = 1
+    @Published var pdfRange = ""
+    @Published var pdfFilter: PageFilter = .all
+    @Published var pdfReverse = false
+    @Published var pdfProgress: String? = nil
+    @Published var pdfBlockedURL: URL? = nil
+    private let pdfStop = StopFlag()
+
+    var isPDF: Bool { pdfPageCount > 0 }
+    var pageSelection: (pages: [Int]?, error: String?) {
+        PageSelection.pages(text: pdfRange, count: pdfPageCount, filter: pdfFilter, reverse: pdfReverse)
+    }
+    var selectedPages: [Int] { pageSelection.pages ?? [] }
+
     // Job
     @Published var copies: Int = 1
+    @Published var printQuality: PrintQuality = .max { didSet { UserDefaults.standard.set(printQuality.rawValue, forKey: "printQuality") } }
     @Published var queue: String = P900.defaultQueue { didSet { save() } }
     @Published var isBusy = false
     /// What the Print button shows: normal, while the job is being prepared and sent, or briefly after it was sent.
@@ -186,6 +211,8 @@ final class AppState: ObservableObject {
         if d.object(forKey: "blackPoint") != nil { blackPoint = d.bool(forKey: "blackPoint") }
         if d.object(forKey: "tagV2") != nil { tagWithPaperProfile = d.bool(forKey: "tagV2") }
         if let v = d.string(forKey: "queue"), !v.isEmpty { queue = v }
+        if d.object(forKey: "pdfEnabled") != nil { pdfEnabled = d.bool(forKey: "pdfEnabled") }
+        if let v = d.string(forKey: "printQuality"), let q = PrintQuality(rawValue: v) { printQuality = q }
         if let data = d.data(forKey: "overrides"),
            let o = try? JSONDecoder().decode([String: PaperOverride].self, from: data) {
             overrides = o
@@ -414,9 +441,24 @@ final class AppState: ObservableObject {
     var unitName: String { useCM ? "cm" : "in" }
     var unitFactor: Double { useCM ? 2.54 : 1 }
 
-    var canPrint: Bool { imageURL != nil && selectedPaper != nil && !isBusy }
+    var canPrint: Bool {
+        guard selectedPaper != nil && !isBusy else { return false }
+        if isPDF { return !selectedPages.isEmpty }
+        return imageURL != nil
+    }
 
     var summary: String {
+        if isPDF {
+            let total = pdfPageCount
+            let sel = selectedPages
+            if sel.isEmpty {
+                return pageSelection.error ?? "No pages match that range."
+            }
+            let n = sel.count
+            var s = "PDF, \(total) page\(total == 1 ? "" : "s")"
+            if n < total { s += ", \(n) selected" }
+            return s + "."
+        }
         guard let l = layout else { return "Open or drop an image to begin." }
         let w = l.rect.width / 72
         let h = l.rect.height / 72
@@ -439,7 +481,9 @@ final class AppState: ObservableObject {
 
     func openPanel() {
         let p = NSOpenPanel()
-        p.allowedContentTypes = [.tiff, .png, .jpeg]
+        var types: [UTType] = [.tiff, .png, .jpeg]
+        if pdfEnabled { types.append(.pdf) }
+        p.allowedContentTypes = types
         p.canChooseDirectories = false
         p.allowsMultipleSelection = false
         if p.runModal() == .OK, let u = p.url { load(url: u) }
@@ -494,6 +538,8 @@ final class AppState: ObservableObject {
         x.paperID = paperID; x.sheetID = sheetID
         x.hAlign = hAlign; x.vAlign = vAlign; x.halfPosition = halfPosition
         x.cropMarks = cropMarks; x.brightness = brightness; x.contrast = contrast; x.saturation = saturation; x.logText = logText
+        x.pdfPageCount = pdfPageCount; x.pdfPage = pdfPage; x.pdfRange = pdfRange
+        x.pdfFilter = pdfFilter; x.pdfReverse = pdfReverse
         sessions[i] = x
     }
 
@@ -506,6 +552,9 @@ final class AppState: ObservableObject {
         sheetID = x.sheetID
         hAlign = x.hAlign; vAlign = x.vAlign; halfPosition = x.halfPosition
         cropMarks = x.cropMarks; brightness = x.brightness; contrast = x.contrast; saturation = x.saturation; logText = x.logText
+        pdfPageCount = x.pdfPageCount; pdfPage = x.pdfPage; pdfRange = x.pdfRange
+        pdfFilter = x.pdfFilter; pdfReverse = x.pdfReverse
+        pdfProgress = nil
         pendingSettings = nil
         if let p = x.pendingApply {
             apply(settings: p)
@@ -531,6 +580,13 @@ final class AppState: ObservableObject {
         saturation = 0
         copies = 1
         logText = ""
+        pdfPageCount = 0
+        pdfPage = 1
+        pdfRange = ""
+        pdfFilter = .all
+        pdfReverse = false
+        pdfProgress = nil
+        pdfBlockedURL = nil
     }
 
     /// Parks the current print as a tab and starts a blank one.
@@ -567,6 +623,16 @@ final class AppState: ObservableObject {
     }
 
     func load(url: URL) {
+        if url.pathExtension.lowercased() == "pdf" {
+            if !pdfEnabled {
+                pdfBlockedURL = url
+                return
+            }
+            pdfBlockedURL = nil
+            loadPDF(url: url)
+            return
+        }
+        pdfBlockedURL = nil
         // A load belongs to the tab that was showing when it started, even if you switch tabs before it finishes.
         let sid = activeID
         let seq = (loadSeq[sid] ?? 0) + 1
@@ -649,6 +715,54 @@ final class AppState: ObservableObject {
                     x.logText = x.logText.isEmpty ? msg : x.logText + "\n" + msg
                     self.sessions[i] = x
                 }
+            }
+        }
+    }
+
+    private func loadPDF(url: URL) {
+        logLine("Loading \(url.lastPathComponent)…")
+        clearLive()
+        guard let doc = PDFPages.open(url) else {
+            logLine("Could not open \(url.lastPathComponent) as a PDF. If it is password protected, save an unlocked copy first.")
+            return
+        }
+        let n = doc.numberOfPages
+        imageURL = url
+        pdfPageCount = n
+        pdfPage = 1
+        pdfRange = ""
+        pdfFilter = .all
+        pdfReverse = false
+        logLine("Loaded \(url.lastPathComponent): \(n) page\(n == 1 ? "" : "s").")
+        if let page = doc.page(at: 1) {
+            let size = PDFPages.pageSize(page)
+            let px = CGSize(width: (Double(size.width) / 72 * P900.targetPPI).rounded(),
+                            height: (Double(size.height) / 72 * P900.targetPPI).rounded())
+            pixelSize = px
+            sourceDPI = P900.targetPPI
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let img = PDFPages.renderPreview(page, maxSide: 1800)
+                DispatchQueue.main.async {
+                    guard let self = self, self.imageURL == url else { return }
+                    if let cg = img { self.preview = NSImage(cgImage: cg, size: .zero) }
+                }
+            }
+        }
+    }
+
+    func goToPage(_ n: Int) {
+        guard isPDF else { return }
+        pdfPage = max(1, min(n, pdfPageCount))
+        guard let url = imageURL, let doc = PDFPages.open(url), let page = doc.page(at: pdfPage) else { return }
+        let size = PDFPages.pageSize(page)
+        pixelSize = CGSize(width: (Double(size.width) / 72 * P900.targetPPI).rounded(),
+                           height: (Double(size.height) / 72 * P900.targetPPI).rounded())
+        let pg = pdfPage
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let img = PDFPages.renderPreview(page, maxSide: 1800)
+            DispatchQueue.main.async {
+                guard let self = self, self.pdfPage == pg, let cg = img else { return }
+                self.preview = NSImage(cgImage: cg, size: .zero)
             }
         }
     }
@@ -742,6 +856,7 @@ final class AppState: ObservableObject {
     // MARK: Printing
 
     func startPrint(dryRun: Bool) {
+        if isPDF { startPDFPrint(dryRun: dryRun); return }
         guard !isBusy, let url = imageURL, let paper = selectedPaper, let lay = layout else { return }
         if !dryRun {
             guard let found = Spooler.resolveQueue(queue) else {
@@ -759,7 +874,7 @@ final class AppState: ObservableObject {
                            frontFeed: false, overcoat: flag(\.overcoat),
                            glossSmooth: flag(\.glossSmooth), bottomEdge: flag(\.bottomEdge),
                            highSpeed: flag(\.highSpeed, default: true),
-                           tone: tone)
+                           quality: printQuality, tone: tone)
         let settingsSnapshot = currentSettings()
         let allowedUntil = allowQueueUntil
         let q = queue
@@ -812,6 +927,94 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    private func startPDFPrint(dryRun: Bool) {
+        guard !isBusy, let url = imageURL, let paper = selectedPaper else { return }
+        let pages = selectedPages
+        guard !pages.isEmpty else { logLine("No pages selected."); return }
+        if !dryRun {
+            guard let found = Spooler.resolveQueue(queue) else {
+                logLine("No P900 print queue found. Add the printer in System Settings > Printers & Scanners using the Epson driver, then try again.")
+                return
+            }
+            if found != queue {
+                logLine("Print queue \"\(queue)\" was not found, using \"\(found)\" instead.")
+                queue = found
+            }
+        }
+        let settings = LayoutSettings(mode: mode, orientation: orientation, border: border,
+                                       customScale: customScale, hAlign: hAlign, vAlign: vAlign,
+                                       half: halfPosition, cropMarks: cropMarks)
+        let job = PDFPrintJob(url: url, pages: pages, settings: settings, sheet: selectedSheet,
+                              paper: paper, intent: intent, blackPoint: blackPoint,
+                              tagWithPaperProfile: tagWithPaperProfile, queue: queue, copies: copies,
+                              frontFeed: false, overcoat: flag(\.overcoat),
+                              glossSmooth: flag(\.glossSmooth), bottomEdge: flag(\.bottomEdge),
+                              highSpeed: flag(\.highSpeed, default: true),
+                              quality: printQuality, tone: tone)
+        let settingsSnapshot = currentSettings()
+        let previewSnapshot = preview
+        let modeSnapshot = mode.rawValue
+        let q = queue
+        pdfStop.set(false)
+        isBusy = true
+        if !dryRun { sendState = .sending }
+        logLine(dryRun ? "Rendering PDF preview…" : "Preparing PDF print (\(pages.count) page\(pages.count == 1 ? "" : "s"))…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if !dryRun {
+                switch Spooler.preflight(queue: q) {
+                case .ok: break
+                case .offline(let msg):
+                    DispatchQueue.main.async { self?.isBusy = false; self?.sendState = .idle; self?.logLine(msg) }
+                    return
+                case .queued(let n):
+                    if Date() >= (self?.allowQueueUntil ?? .distantPast) {
+                        DispatchQueue.main.async {
+                            self?.isBusy = false
+                            self?.sendState = .idle
+                            self?.allowQueueUntil = Date().addingTimeInterval(20)
+                            self?.logLine("\(n) job\(n == 1 ? " is" : "s are") already in the print queue, so nothing new was sent. Press Print again within 20 seconds to send anyway, or use Cancel all jobs.")
+                        }
+                        return
+                    }
+                }
+            }
+            do {
+                let stop = self?.pdfStop ?? StopFlag()
+                let out = try job.run(dryRun: dryRun,
+                                      progress: { msg in DispatchQueue.main.async { self?.pdfProgress = msg } },
+                                      shouldStop: { stop.isSet })
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.isBusy = false
+                    self.pdfProgress = nil
+                    self.logLine(out.text)
+                    if !dryRun {
+                        self.markSent()
+                        PrintStats.shared.recordPDF(url: url, paper: paper, sheet: self.selectedSheet,
+                                                    layout: out.firstLayout, pagesSent: out.pagesSent,
+                                                    jobIDs: out.jobIDs,
+                                                    coverage: Coverage.estimate(previewSnapshot),
+                                                    mode: modeSnapshot, thumbnail: previewSnapshot,
+                                                    settings: settingsSnapshot)
+                        PrintStats.shared.refreshAfterPrint(queue: self.queue)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.isBusy = false
+                    self?.sendState = .idle
+                    self?.pdfProgress = nil
+                    self?.logLine("Error: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func stopPDFPrint() {
+        pdfStop.set(true)
+        logLine("Stopping after the current page…")
     }
 
     /// Shows "Sent to printer" on the Print button for a moment, then goes back to normal.

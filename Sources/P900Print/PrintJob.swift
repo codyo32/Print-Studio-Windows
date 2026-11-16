@@ -2,6 +2,14 @@ import Foundation
 import AppKit
 import CoreGraphics
 
+enum PrintQuality: String, CaseIterable {
+    case high, max
+    var label: String { self == .max ? "Max Quality" : "High Quality" }
+    var prtMode: String { self == .max ? "4" : "3" }
+    var qual: String { self == .max ? "52" : "36" }
+    var note: String { self == .max ? "5760 dpi · best for final prints" : "1440 dpi · fast, still photo quality" }
+}
+
 struct PrintJob {
     let imageURL: URL
     let pixels: CGSize
@@ -18,6 +26,7 @@ struct PrintJob {
     let glossSmooth: Bool
     let bottomEdge: Bool
     let highSpeed: Bool
+    let quality: PrintQuality
     let tone: Tone
 
     /// Runs the whole job. Returns a status message for the log.
@@ -61,7 +70,7 @@ struct PrintJob {
                                         mediaCode: paper.mediaCode, copies: copies,
                                         frontFeed: frontFeed, overcoat: overcoat,
                                         glossSmooth: glossSmooth, bottomEdge: bottomEdge, highSpeed: highSpeed,
-                                        title: imageURL.displayName)
+                                        quality: quality, title: imageURL.displayName)
         lines.append(result)
         return lines.joined(separator: "\n")
     }
@@ -80,6 +89,15 @@ enum PDFWriter {
             throw PipelineError.failed("Could not create the PDF.")
         }
         ctx.beginPDFPage(nil)
+        PDFWriter.drawPage(ctx: ctx, image: image, layout: layout)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return url
+    }
+
+    /// Draws a converted image into an already-open PDF page context, applying the landscape rotation
+    /// and crop marks. Called by both single-image and multi-page PDF paths.
+    static func drawPage(ctx: CGContext, image: CGImage, layout: LayoutResult) {
         if layout.landscape {
             // The sheet is always fed portrait, so a landscape page is the portrait page turned 90 degrees.
             ctx.translateBy(x: CGFloat(layout.canvasW), y: 0)
@@ -103,9 +121,6 @@ enum PDFWriter {
             }
             ctx.strokePath()
         }
-        ctx.endPDFPage()
-        ctx.closePDF()
-        return url
     }
 }
 
@@ -140,7 +155,7 @@ enum Spooler {
     static func submit(pdf: URL, queue: String, sheet: SheetSize, bleed: Bool,
                        mediaCode: String, copies: Int,
                        frontFeed: Bool, overcoat: Bool, glossSmooth: Bool, bottomEdge: Bool, highSpeed: Bool,
-                       title: String) throws -> String {
+                       quality: PrintQuality = .max, title: String) throws -> String {
         // Front - Thick is the front feed path for thick fine art paper (Epson: paper over 0.5 mm).
         let pageSize: String
         let source: String
@@ -159,8 +174,8 @@ enum Spooler {
             ("EPIJ_Ink_", "1"),                  // EPSON PrecisionDot
             ("EPIJ_Mode", "3"),                  // Advanced
             ("EPIJ_CMat", "3"),                  // Off (No Color Management)
-            ("EPIJ_PrntMode", "4"),              // Max Quality
-            ("EPIJ_Qual", "52"),                 // SuperPhoto 5760 dpi
+            ("EPIJ_PrntMode", quality.prtMode),  // Max Quality = 4, High Quality = 3
+            ("EPIJ_Qual", quality.qual),          // SuperPhoto 5760 dpi = 52, Photo 1440 dpi = 36
             ("EPIJ_Bi_D", highSpeed ? "1" : "0"), // High Speed (bidirectional)
             ("EPIJ_FDet", "1"),                  // Finest Detail on
             ("print-scaling", "none"),

@@ -4,6 +4,7 @@ import AppKit
 struct StatsView: View {
     @EnvironmentObject var s: AppState
     @ObservedObject var stats = PrintStats.shared
+    @ObservedObject var mon = PrinterMonitor.shared
     @State private var showLevels = false
     @Environment(\.openWindow) private var openWindow
     /// How many prints the Printer tab shows. The rest are in the All Prints window.
@@ -38,11 +39,27 @@ struct StatsView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("EPSON SC-P900").font(.title2.weight(.semibold))
-                Text("Printer is \(stats.reading?.state ?? "unknown")")
-                    .font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(mon.phase == .printing ? "Printer is printing" : "Printer is \(stats.reading?.state ?? "unknown")")
+                        .font(.callout).foregroundStyle(.secondary)
+                    if mon.jobs.count > 0 {
+                        Text("·").font(.callout).foregroundStyle(.secondary)
+                        Text(mon.jobs.count == 1 ? "1 job in queue" : "\(mon.jobs.count) jobs in queue")
+                            .font(.callout).foregroundStyle(s.palette.accent)
+                    }
+                }
             }
             Spacer()
-            Button("Refresh") { stats.refreshInk(queue: s.queue) }
+            if mon.jobs.count > 0 {
+                Button(role: .destructive) { s.cancelAllJobs() } label: {
+                    Label("Clear queue", systemImage: "xmark.circle")
+                }
+                .help("Removes all waiting jobs from the CUPS print queue")
+            }
+            Button("Refresh") {
+                stats.refreshInk(queue: s.queue)
+                mon.refresh(queue: s.queue)
+            }
             if !stats.hasAutoLevels {
                 Button("Enter levels…") { showLevels = true }
             }

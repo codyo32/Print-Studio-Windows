@@ -148,6 +148,25 @@ struct PreviewPane: View {
                         PagePreview(layout: l, image: (s.softProof ? s.softProofImage : nil) ?? img,
                                     mask: s.showGamut ? s.gamutMask : nil,
                                     size: geo.size)
+                    } else if let blocked = s.pdfBlockedURL {
+                        VStack(spacing: 12) {
+                            Image(systemName: "doc.fill")
+                                .font(.system(size: 40))
+                                .foregroundStyle(.secondary)
+                            Text(blocked.lastPathComponent)
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                            Text("To import this PDF, turn on Multi-page PDF printing under Advanced.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 280)
+                            Button("Enable & import") {
+                                s.pdfEnabled = true
+                                s.load(url: blocked)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     } else {
                         VStack(spacing: 8) {
                             Image(systemName: "photo.on.rectangle.angled")
@@ -408,10 +427,42 @@ struct ControlsPane: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if s.isPDF {
+                    Divider().opacity(0.6)
+                    section("Pages") {
+                        HStack(spacing: 10) {
+                            Button { s.goToPage(s.pdfPage - 1) } label: { Image(systemName: "chevron.left") }
+                                .disabled(s.pdfPage <= 1)
+                            Text("Page \(s.pdfPage) of \(s.pdfPageCount)")
+                                .monospacedDigit()
+                                .frame(minWidth: 110)
+                            Button { s.goToPage(s.pdfPage + 1) } label: { Image(systemName: "chevron.right") }
+                                .disabled(s.pdfPage >= s.pdfPageCount)
+                            Spacer(minLength: 0)
+                        }
+                        HStack {
+                            Text("Print pages")
+                            TextField("All", text: $s.pdfRange)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        Picker("", selection: $s.pdfFilter) {
+                            ForEach(PageFilter.allCases) { f in Text(f.label).tag(f) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        Toggle("Last page first", isOn: $s.pdfReverse)
+                        Text(s.pageSelection.error == nil ? "Pages: \(s.selectedPages.isEmpty ? "none" : "\(s.selectedPages.count) selected")" : s.pageSelection.error!)
+                            .font(.caption)
+                            .foregroundStyle(s.pageSelection.error == nil ? Color.secondary : Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
                 Divider().opacity(0.6)
                 section("Print") {
-                    Stepper("Copies: \(s.copies)", value: $s.copies, in: 1...20)
-                        .padding(.bottom, 4)
+                    if !s.isPDF {
+                        Stepper("Copies: \(s.copies)", value: $s.copies, in: 1...20)
+                            .padding(.bottom, 4)
+                    }
                     Button { s.startPrint(dryRun: false) } label: {
                         HStack(spacing: 8) {
                             if s.sendState == .sending {
@@ -428,9 +479,22 @@ struct ControlsPane: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(!s.canPrint)
+                    if let progress = s.pdfProgress {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(progress)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Button(role: .destructive) { s.stopPDFPrint() } label: {
+                            Text("Stop").frame(maxWidth: .infinity)
+                        }
+                        .controlSize(.large)
+                    }
                     HStack(spacing: 10) {
                         Button { s.startPrint(dryRun: true) } label: {
-                            Text("Preview PDF").frame(maxWidth: .infinity)
+                            Text(s.isPDF ? "Preview pages" : "Preview PDF").frame(maxWidth: .infinity)
                         }
                         .disabled(!s.canPrint)
                         Button(role: .destructive) { s.cancelAllJobs() } label: {
@@ -439,7 +503,14 @@ struct ControlsPane: View {
                         .help("Clears every job from the P900 print queue")
                     }
                     .controlSize(.large)
-                    Text("Fixed: Max Quality, 5760 dpi, driver color management off.")
+                    Picker("", selection: $s.printQuality) {
+                        ForEach(PrintQuality.allCases, id: \.self) { q in
+                            Text(q.label).tag(q)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Text("\(s.printQuality.note) · driver color management off.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -468,6 +539,7 @@ struct ControlsPane: View {
                             TextField("", text: $s.queue)
                         }
                         Toggle("Tag PDF with paper profile (tested: leave off)", isOn: $s.tagWithPaperProfile)
+                        Toggle("Multi-page PDF printing", isOn: $s.pdfEnabled)
                         Button("Load test chart") { s.loadTestChart() }
                         Text("An 8.5 x 11 chart with color patches, gray steps, gradients and fine lines, for comparing settings on paper.")
                             .font(.caption)
@@ -524,9 +596,14 @@ struct ControlsPane: View {
 
     private var printButtonTitle: String {
         switch s.sendState {
-        case .sending: return "Sending…"
+        case .sending: return s.isPDF ? "Printing…" : "Sending…"
         case .sent: return "Sent to printer"
-        case .idle: return s.copies > 1 ? "Print \(s.copies) copies" : "Print"
+        case .idle:
+            if s.isPDF {
+                let n = s.selectedPages.count
+                return n == 1 ? "Print 1 page" : "Print \(n) pages"
+            }
+            return s.copies > 1 ? "Print \(s.copies) copies" : "Print"
         }
     }
 

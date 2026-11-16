@@ -487,4 +487,46 @@ final class PrintStats: ObservableObject {
         for k in 1..<max(sorted.count, 1) where sorted[k].blackInk != sorted[k - 1].blackInk { n += 1 }
         return n
     }
+
+    func recordPDF(url: URL, paper: PaperPreset, sheet: SheetSize,
+                   layout: LayoutResult?, pagesSent: Int, jobIDs: [String],
+                   coverage: Double, mode: String, thumbnail: NSImage?,
+                   settings: [String: String]) {
+        guard pagesSent > 0 else { return }
+        let area = layout.map { Double($0.rect.width * $0.rect.height) / 5184.0 } ?? 0
+        var rec = PrintRecord(date: Date(),
+                              title: url.displayName,
+                              paper: paper.name, mediaCode: paper.mediaCode,
+                              sheetID: sheet.id, mode: mode, copies: 1,
+                              areaSqIn: area * Double(pagesSent), coverage: coverage,
+                              jobID: jobIDs.first ?? "",
+                              blackInk: Ink.blackInk(forMedia: paper.mediaCode))
+        rec.settings = settings
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var finished = rec
+            let fm = FileManager.default
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd HHmmss"
+            let safe = rec.title.replacingOccurrences(of: "/", with: "-")
+            let folder = Self.historyRoot.appendingPathComponent("\(f.string(from: rec.date)) \(safe)",
+                                                                 isDirectory: true)
+            if (try? fm.createDirectory(at: folder, withIntermediateDirectories: true)) != nil {
+                finished.folder = folder.path
+                let dest = folder.appendingPathComponent(url.lastPathComponent)
+                if (try? fm.copyItem(at: url, to: dest)) != nil {
+                    finished.sourceName = dest.lastPathComponent
+                }
+                if let t = thumbnail, let data = Self.jpeg(t, maxSide: 600) {
+                    try? data.write(to: folder.appendingPathComponent("thumb.jpg"))
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.records.append(finished)
+                self.store(self.records, "prints.json")
+                self.compactHistory()
+            }
+        }
+    }
 }

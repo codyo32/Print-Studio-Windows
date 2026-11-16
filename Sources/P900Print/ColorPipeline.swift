@@ -31,7 +31,6 @@ enum ColorPipeline {
             throw PipelineError.failed("Could not read \(url.lastPathComponent).")
         }
 
-        // Source profile: the image's own, or sRGB if it has none (or is not RGB).
         let workingCS: CGColorSpace
         let iccData: Data
         if let cs = full.colorSpace, cs.model == .rgb, let cf = cs.copyICCData() {
@@ -46,7 +45,50 @@ enum ColorPipeline {
             notes.append("Image has no RGB profile, treated as sRGB.")
         }
 
-        // Resample in the source space, keeping 16 bits when macOS allows it.
+        return try process(workingCS: workingCS, iccData: iccData, notes: notes,
+                           targetW: targetW, targetH: targetH,
+                           paperProfile: paperProfile, intent: intent, blackPoint: blackPoint,
+                           tagWithPaperProfile: tagWithPaperProfile, tone: tone) { ctx, _ in
+            ctx.draw(full, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        }
+    }
+
+    /// Draws a PDF page into Adobe RGB, then converts it to the paper profile.
+    static func convertPDFPage(_ page: CGPDFPage,
+                               targetW: Int,
+                               targetH: Int,
+                               paperProfile: URL,
+                               intent: Intent,
+                               blackPoint: Bool,
+                               tagWithPaperProfile: Bool,
+                               tone: Tone = Tone()) throws -> (image: CGImage, notes: [String]) {
+        guard let cs = PDFPages.workingSpace, let cfData = cs.copyICCData() else {
+            throw PipelineError.failed("Could not create Adobe RGB working space.")
+        }
+        return try process(workingCS: cs, iccData: cfData as Data, notes: [],
+                           targetW: targetW, targetH: targetH,
+                           paperProfile: paperProfile, intent: intent, blackPoint: blackPoint,
+                           tagWithPaperProfile: tagWithPaperProfile, tone: tone) { ctx, _ in
+            PDFPages.draw(page, in: ctx, width: targetW, height: targetH)
+        }
+    }
+
+    // Shared second half: allocates the working buffer, calls the draw closure, applies tone,
+    // runs the Little CMS conversion, and wraps the result as a CGImage.
+    private static func process(workingCS: CGColorSpace,
+                                iccData: Data,
+                                notes inNotes: [String],
+                                targetW: Int,
+                                targetH: Int,
+                                paperProfile: URL,
+                                intent: Intent,
+                                blackPoint: Bool,
+                                tagWithPaperProfile: Bool,
+                                tone: Tone,
+                                draw: (CGContext, Int) -> Void) throws -> (image: CGImage, notes: [String]) {
+        var notes = inNotes
+
+        // Resample in the source/working space, keeping 16 bits when macOS allows it.
         func makeContext(bits: Int) -> CGContext? {
             var info = CGImageAlphaInfo.noneSkipLast.rawValue
             if bits == 16 { info |= CGBitmapInfo.byteOrder16Little.rawValue }
@@ -65,7 +107,7 @@ enum ColorPipeline {
             throw PipelineError.failed("Could not allocate the image buffer (\(targetW) x \(targetH)).")
         }
         ctx.interpolationQuality = .high
-        ctx.draw(full, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        draw(ctx, bits)
         Tone.apply(tone, data: srcPtr, bits: bits, width: targetW, height: targetH, stride: ctx.bytesPerRow)
 
         // Convert to the paper profile.
