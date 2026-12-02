@@ -477,7 +477,9 @@ final class PrintStats: ObservableObject {
     func counts(by key: (PrintRecord) -> String) -> [(String, Int)] {
         var d: [String: Int] = [:]
         for r in records { d[key(r), default: 0] += r.copies }
-        return d.sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
+        // Ties go alphabetically. Dictionary order is random, so without this they shuffle on every redraw.
+        return d.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .map { ($0.key, $0.value) }
     }
 
     /// Times the printer had to change between Matte Black and Photo Black, which costs ink.
