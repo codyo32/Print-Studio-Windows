@@ -463,7 +463,13 @@ final class AppState: ObservableObject {
         let w = l.rect.width / 72
         let h = l.rect.height / 72
         let ppi = Double(pixelSize.width) / max(Double(w), 0.01)
-        var s = String(format: "Prints %.1f × %.1f %@, %.0f ppi", Double(w) * unitFactor, Double(h) * unitFactor, unitName, ppi)
+        var s = String(format: "Prints %.2f × %.2f %@", Double(w) * unitFactor, Double(h) * unitFactor, unitName)
+        // Final size once trimmed at the outer edge of the white border.
+        if l.trim.width > l.rect.width + 0.01 {
+            s += String(format: ", %.2f × %.2f %@ with border",
+                        Double(l.trim.width) / 72 * unitFactor, Double(l.trim.height) / 72 * unitFactor, unitName)
+        }
+        s += String(format: ", %.0f ppi", ppi)
         if ppi < 180 { s += ", low resolution" }
         if l.bleed { s += ", edges trimmed to fill the sheet" }
         if mode == .half { s += ", other half left free" }

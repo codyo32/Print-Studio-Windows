@@ -115,7 +115,7 @@ enum PDFWriter {
                 ctx.setStrokeColor(gray: 0, alpha: 1)
             }
             ctx.setLineWidth(0.5)
-            for (a, b) in CropMarks.segments(for: layout.trim) {
+            for (a, b) in CropMarks.segments(for: layout.trim, scale: layout.markScale) {
                 ctx.move(to: a)
                 ctx.addLine(to: b)
             }

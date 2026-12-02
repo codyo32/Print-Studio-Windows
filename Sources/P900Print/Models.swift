@@ -49,6 +49,7 @@ struct SheetSize: Identifiable {
     let paperW: Double      // points, portrait
     let paperH: Double
     let margin: Double      // driver margin on every side, points
+    var markScale: Double = 1   // crop mark size relative to the standard marks; smaller sheets get smaller marks
 
     /// "Borderless, Retain Size" pages are 14 pt larger than the paper on every side.
     static let bleedExtra: Double = 14
@@ -57,8 +58,10 @@ struct SheetSize: Identifiable {
     var bleedH: Double { paperH + 2 * SheetSize.bleedExtra }
 
     static let all: [SheetSize] = [
+        SheetSize(id: "4x6", label: "4 × 6", ppdName: "EPKG", epijSize: "74",
+                  paperW: 288, paperH: 432, margin: 8.4, markScale: 0.5),
         SheetSize(id: "letter", label: "8.5 × 11", ppdName: "Letter", epijSize: "4",
-                  paperW: 612, paperH: 792, margin: 8.4),
+                  paperW: 612, paperH: 792, margin: 8.4, markScale: 0.75),
         SheetSize(id: "13x19", label: "13 × 19", ppdName: "EP13x19", epijSize: "10",
                   paperW: 932.6, paperH: 1369.2, margin: 8.4),
         SheetSize(id: "17x22", label: "17 × 22", ppdName: "EPUS_C", epijSize: "37",
@@ -170,14 +173,16 @@ enum HalfPosition: String, CaseIterable, Identifiable {
 // MARK: - Crop marks
 
 enum CropMarks {
-    static let offset: Double = 4.5     // gap between the image corner and the mark, points
-    static let length: Double = 18      // length of each mark, points
-    static var extent: Double { offset + length }
+    static let baseOffset: Double = 4.5     // gap between the image corner and the mark, points
+    static let baseLength: Double = 18      // length of each mark, points
+
+    /// How far the marks reach out from the trim corner, points. `scale` comes from the sheet size.
+    static func extent(scale: Double) -> Double { (baseOffset + baseLength) * scale }
 
     /// Eight short line segments, two at every corner of the image, outside the image.
-    static func segments(for r: CGRect) -> [(CGPoint, CGPoint)] {
-        let o = CGFloat(offset)
-        let l = CGFloat(length)
+    static func segments(for r: CGRect, scale: Double = 1) -> [(CGPoint, CGPoint)] {
+        let o = CGFloat(baseOffset * scale)
+        let l = CGFloat(baseLength * scale)
         var segs: [(CGPoint, CGPoint)] = []
         for (cx, dx) in [(r.minX, CGFloat(-1)), (r.maxX, CGFloat(1))] {
             for (cy, dy) in [(r.minY, CGFloat(-1)), (r.maxY, CGFloat(1))] {
@@ -203,6 +208,7 @@ struct LayoutResult {
     var trim: CGRect        // the image plus its white border; crop marks sit at the corners of this
     var otherCell: CGRect?  // the free half in half-sheet mode
     var cropMarks: Bool
+    var markScale: Double   // crop mark size for this sheet
 }
 
 enum LayoutEngine {
@@ -210,7 +216,11 @@ enum LayoutEngine {
     /// Largest white border around the photo, inches.
     static let maxBorderInches: Double = 0.5
     static let halfGap: Double = 36            // 0.5 in
-    static let halfGapWithMarks: Double = 54   // 0.75 in, so both prints' marks fit between them
+
+    /// Gap between the two prints when crop marks are on: room for both prints' marks, never under 0.5 in.
+    static func halfGapWithMarks(markScale: Double) -> Double {
+        max(halfGap, 2 * CropMarks.extent(scale: markScale) + 12)
+    }
 
     static func compute(sheet: SheetSize,
                         mode: LayoutMode,
@@ -237,7 +247,7 @@ enum LayoutEngine {
 
         let bleed = (mode == .bleed)
         let marks = cropMarks && !bleed
-        let markInset = marks ? CropMarks.extent : 0
+        let markInset = marks ? CropMarks.extent(scale: sheet.markScale) : 0
 
         let canvasW = bleed ? sheet.bleedW : sheet.paperW
         let canvasH = bleed ? sheet.bleedH : sheet.paperH
@@ -278,7 +288,7 @@ enum LayoutEngine {
             rect = t.insetBy(dx: CGFloat(b), dy: CGFloat(b))
 
         case .half:
-            let gap = marks ? halfGapWithMarks : halfGap
+            let gap = marks ? halfGapWithMarks(markScale: sheet.markScale) : halfGap
             let m = sheet.margin + markInset
             let area = CGRect(x: m, y: m, width: max(pageW - 2 * m, 1), height: max(pageH - 2 * m, 1))
             let cellH = max((Double(area.height) - gap) / 2, 1)
@@ -317,7 +327,7 @@ enum LayoutEngine {
         return LayoutResult(canvasW: canvasW, canvasH: canvasH, pageW: pageW, pageH: pageH,
                             landscape: landscape, bleed: bleed, margin: sheet.margin,
                             rect: rect, trim: rect.insetBy(dx: CGFloat(-b), dy: CGFloat(-b)),
-                            otherCell: other, cropMarks: marks)
+                            otherCell: other, cropMarks: marks, markScale: sheet.markScale)
     }
 
     /// Puts a w x h box inside avail using the alignment. If the box is bigger than the space, it is centered.

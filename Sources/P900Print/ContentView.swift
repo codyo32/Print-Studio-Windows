@@ -147,7 +147,13 @@ struct PreviewPane: View {
                     if let l = s.layout, let img = s.displayPreview {
                         PagePreview(layout: l, image: (s.softProof ? s.softProofImage : nil) ?? img,
                                     mask: s.showGamut ? s.gamutMask : nil,
-                                    size: geo.size)
+                                    size: geo.size,
+                                    resize: s.mode == .custom
+                                        ? ResizeInfo(scale: s.customScale,
+                                                     hCenter: s.hAlign == .center,
+                                                     vCenter: s.vAlign == .middle,
+                                                     onScale: { s.customScale = $0 })
+                                        : nil)
                     } else if let blocked = s.pdfBlockedURL {
                         VStack(spacing: 12) {
                             Image(systemName: "doc.fill")
@@ -205,6 +211,7 @@ struct PagePreview: View {
     let image: NSImage
     var mask: NSImage? = nil
     let size: CGSize
+    var resize: ResizeInfo? = nil
 
     var body: some View {
         let pad: CGFloat = 28
@@ -239,14 +246,121 @@ struct PagePreview: View {
                     .frame(width: oc.width * scale, height: oc.height * scale)
                     .offset(x: oc.minX * scale, y: (CGFloat(layout.pageH) - oc.maxY) * scale)
             }
+            if let info = resize, !layout.bleed {
+                // Largest scale that still fits the whole photo on the page.
+                let cur = max(info.scale, 0.0001)
+                let baseW = Double(r.width) / cur
+                let baseH = Double(r.height) / cur
+                let maxScale = min(layout.pageW / baseW, layout.pageH / baseH)
+                let half = CornerHandle.size / 2
+                ForEach(ResizeCorner.allCases) { c in
+                    let px: CGFloat = (c.isRight ? r.maxX : r.minX) * scale
+                    let pageY: CGFloat = c.isBottom ? r.minY : r.maxY
+                    let py: CGFloat = (CGFloat(layout.pageH) - pageY) * scale
+                    CornerHandle(corner: c, info: info, rectSize: r.size,
+                                 previewScale: scale, maxScale: maxScale)
+                        .offset(x: px - half, y: py - half)
+                }
+            }
             if layout.cropMarks {
-                MarksShape(rect: layout.trim, pageH: CGFloat(layout.pageH), scale: scale)
+                MarksShape(rect: layout.trim, pageH: CGFloat(layout.pageH), scale: scale, markScale: layout.markScale)
                     .stroke(Color.black, lineWidth: 0.8)
             }
         }
+        .coordinateSpace(name: "page")
         .frame(width: pw, height: ph, alignment: .topLeading)
         .clipped()
         .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+        .overlay(alignment: layout.landscape ? .trailing : .top) {
+            FeedArrow(landscape: layout.landscape)
+        }
+    }
+}
+
+/// Marks the edge of the sheet that goes into the top feeder first. The sheet is always fed portrait,
+/// and PDFWriter turns a landscape page 90 degrees, which puts the preview's right edge at the top.
+struct FeedArrow: View {
+    @EnvironmentObject var s: AppState
+    let landscape: Bool
+
+    private static let width: CGFloat = 220
+    private static let height: CGFloat = 16
+    private static let gap: CGFloat = 14     // from the paper edge to the middle of the label
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.up")
+            Text("TOP: INTO PRINTER FIRST")
+            Image(systemName: "arrow.up")
+        }
+        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+        .foregroundStyle(s.palette.accent)
+        .frame(width: Self.width, height: Self.height)
+        // Turned a quarter turn for landscape, so the arrows point right, off the leading edge.
+        .rotationEffect(.degrees(landscape ? 90 : 0))
+        .offset(x: landscape ? Self.width / 2 + Self.gap : 0,
+                y: landscape ? 0 : -(Self.height / 2 + Self.gap))
+        .allowsHitTesting(false)
+        .help("Load the sheet in the top feeder with this edge going in first, print side facing you")
+    }
+}
+
+// MARK: - Drag to resize (Custom layout)
+
+struct ResizeInfo {
+    var scale: Double           // current custom scale, 1 = 100%
+    var hCenter: Bool           // photo grows from the middle sideways
+    var vCenter: Bool           // photo grows from the middle up and down
+    var onScale: (Double) -> Void
+}
+
+enum ResizeCorner: CaseIterable, Identifiable {
+    case topLeft, topRight, bottomLeft, bottomRight
+    var id: Self { self }
+    var isRight: Bool { self == .topRight || self == .bottomRight }
+    var isBottom: Bool { self == .bottomLeft || self == .bottomRight }
+}
+
+/// A small square on a corner of the photo. Dragging it away from the photo makes it bigger, toward it smaller.
+/// The aspect ratio stays locked; the photo is placed by the same Left/Center/Right and Top/Middle/Bottom
+/// buttons as before, so the edge it is aligned to stays put.
+struct CornerHandle: View {
+    static let size: CGFloat = 12
+
+    let corner: ResizeCorner
+    let info: ResizeInfo
+    let rectSize: CGSize        // photo size on the page, points
+    let previewScale: CGFloat   // screen points per page point
+    let maxScale: Double
+
+    @State private var startScale: Double?
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.white)
+            .overlay(Rectangle().strokeBorder(Color(red: 0.75, green: 0.27, blue: 0.2), lineWidth: 2))
+            .frame(width: Self.size, height: Self.size)
+            .contentShape(Rectangle().inset(by: -6))
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("page"))
+                    .onChanged { v in
+                        let start = startScale ?? info.scale
+                        if startScale == nil { startScale = start }
+                        let baseW = Double(rectSize.width) / max(info.scale, 0.0001)
+                        let baseH = Double(rectSize.height) / max(info.scale, 0.0001)
+                        let w0 = baseW * start
+                        let h0 = baseH * start
+                        // Page points moved outward from the photo.
+                        let dx = Double(v.translation.width / previewScale) * (corner.isRight ? 1 : -1)
+                        let dy = Double(v.translation.height / previewScale) * (corner.isBottom ? 1 : -1)
+                        let fw = (w0 + dx * (info.hCenter ? 2 : 1)) / w0
+                        let fh = (h0 + dy * (info.vCenter ? 2 : 1)) / h0
+                        let next = start * (fw + fh) / 2
+                        info.onScale(min(max(next, 0.02), max(maxScale, 0.02)))
+                    }
+                    .onEnded { _ in startScale = nil }
+            )
+            .help("Drag to resize")
     }
 }
 
@@ -672,7 +786,7 @@ struct ControlsPane: View {
     }
 
     private var halfGapText: String {
-        let inches = s.cropMarks ? 0.75 : 0.5
+        let inches = s.cropMarks ? LayoutEngine.halfGapWithMarks(markScale: s.selectedSheet.markScale) / 72 : LayoutEngine.halfGap / 72
         return s.useCM ? String(format: "%.1f cm", inches * 2.54) : String(format: "%.2g in", inches)
     }
 
@@ -775,10 +889,11 @@ struct MarksShape: Shape {
     let rect: CGRect
     let pageH: CGFloat
     let scale: CGFloat
+    var markScale: Double = 1
 
     func path(in _: CGRect) -> Path {
         var p = Path()
-        for (a, b) in CropMarks.segments(for: rect) {
+        for (a, b) in CropMarks.segments(for: rect, scale: markScale) {
             p.move(to: CGPoint(x: a.x * scale, y: (pageH - a.y) * scale))
             p.addLine(to: CGPoint(x: b.x * scale, y: (pageH - b.y) * scale))
         }
