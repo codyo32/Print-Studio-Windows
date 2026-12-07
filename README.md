@@ -1,5 +1,7 @@
 # Kalina Print Studio
 
+> **Windows version (beta, not ready yet):** this fork adds a Windows port in [`windows/`](windows/README.md), made with the original author's permission. All credit for the app, its design and its color pipeline goes to [kalinaworld](https://github.com/kalinaworld/Print-Studio).
+
 A small Mac app that replaces Photoshop's print dialog for the Epson SC-P900.
 Only the controls you use: paper (profile + media type paired), sheet size, orientation,
 fit in margins / full bleed / custom size, rendering intent, black point compensation, copies.

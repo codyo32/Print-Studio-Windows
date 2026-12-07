@@ -26,3 +26,8 @@ selftest/*.pdf
 .build/
 *.xcodeproj/
 *.xcworkspace/
+
+# Windows port build output
+windows/KalinaPrintStudio/bin/
+windows/KalinaPrintStudio/obj/
+windows/KalinaPrintStudio/native/

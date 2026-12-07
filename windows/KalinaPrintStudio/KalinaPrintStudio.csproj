@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>KalinaPrintStudio</AssemblyName>
+    <RootNamespace>KalinaPrintStudio</RootNamespace>
+    <ApplicationIcon>AppIcon.ico</ApplicationIcon>
+    <Product>Kalina Print Studio for Windows</Product>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="native\p900color.dll" CopyToOutputDirectory="PreserveNewest" Link="p900color.dll" />
+    <Resource Include="AppIcon.ico" />
+  </ItemGroup>
+
+</Project>
