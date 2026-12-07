@@ -142,33 +142,86 @@ namespace KalinaPrintStudio
         }
 
         /// <summary>
-        /// The Epson media type to pick in the driver for this paper, from the paper makers' own recommendations.
-        /// Shown as a hint; on Windows the media type itself lives in the paper's saved driver settings.
+        /// The Epson media type to pick in the driver for this paper. See MediaFor for where it comes from.
         /// </summary>
-        public static string MediaHint(string file, string? description)
+        public static string MediaHint(string file, string? description) => MediaFor(file, description).media;
+
+        /// <summary>
+        /// The Epson media type for this paper and whether the paper maker published it.
+        /// Order: the setting in a Moab profile's file name; then the makers' published SC-P900/P700 settings
+        /// (checked against Canson's ICC page, Hahnemühle's P700/P900 printer-settings sheets and Red River's
+        /// P700/P900 profile page and instructions, December 2026); then a best guess by paper type.
+        /// </summary>
+        public static (string media, bool fromMaker) MediaFor(string file, string? description)
         {
-            // The paper maker's own setting, when the profile's file name says which one it was made with.
-            var maker = PaperNames.MoabMediaSetting(file);
-            if (maker != null) return maker;
+            const string Luster = "Ultra Premium Photo Paper Luster", Glossy = "Premium Photo Paper Glossy",
+                         Velvet = "Velvet Fine Art Paper", Baryta = "Baryta", PresMatte = "Ultra Premium Presentation Matte",
+                         CanvasM = "Canvas Matte";
+
+            var moab = PaperNames.MoabMediaSetting(file);
+            if (moab != null) return (moab, true);
+
+            var f = System.IO.Path.GetFileNameWithoutExtension(file);
+
+            // Canson Infinity: cifa_<printer>_<code><weight>_<p|m>_bk
+            var cm = System.Text.RegularExpressions.Regex.Match(f, @"^cifa_[^_]+_(?<code>[a-z]+?)(?<v>2)?_?\d{3}",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (cm.Success)
+            {
+                var code = cm.Groups["code"].Value.ToLowerInvariant() + cm.Groups["v"].Value;
+                switch (code)
+                {
+                    case "aqua": case "edition": case "ragphot": case "ragphotd": case "pmk": case "velin": return (Velvet, true);
+                    case "baryta2": case "lustre": case "satin": case "platine": return (Luster, true);
+                    case "gloss": case "hgloss": return (Glossy, true);
+                    case "phdcanvas": return (CanvasM, true);
+                    case "baryta": return (Luster, false);                       // as Baryta Photographique II
+                    case "acanvasm": case "mcanvas": return (CanvasM, false);     // as PhotoArt HD Canvas
+                    case "montval": case "torchon": case "mt": return (Velvet, false); // as Canson's other mattes
+                }
+            }
+
+            // Hahnemühle: every matte (MK) paper is Velvet Fine Art Paper on the P900, every glossy (PK) paper Baryta.
+            if (System.Text.RegularExpressions.Regex.IsMatch(f, @"^HFA", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                bool listed = !System.Text.RegularExpressions.Regex.IsMatch(f, "Monet|Leonardo", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (System.Text.RegularExpressions.Regex.IsMatch(f, "_PK_", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return (Baryta, listed);
+                if (System.Text.RegularExpressions.Regex.IsMatch(f, "_MK_", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return (Velvet, listed);
+            }
+
+            // Red River, by the paper's name.
+            var rr = new string((description ?? "").ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+            if (rr.StartsWith("redriver"))
+            {
+                bool Is(string k) => rr.Contains(k);
+                if (Is("polarmatte") || Is("premiummatte") || Is("redriverriverlinen") || Is("papercanvas")) return (PresMatte, true);
+                if (Is("aurora")) return (Velvet, true);
+                if (Is("arcticpolarluster") || Is("bigbend") || Is("paloduro") || Is("polarlustermetallic") ||
+                    Is("ultraprosatin40")) return (Luster, true);
+                if (Is("pecosgloss") || Is("ultraprogloss")) return (Glossy, true);
+                if (Is("zeppelin") || Is("greenpix") || Is("linen")) return (PresMatte, false);
+                if (Is("arcticpolargloss") || Is("premiumglossduo")) return (Glossy, false);
+                if (Is("satin") || Is("lusterduo") || Is("pearl") || Is("sangabriel")) return (Luster, false);
+            }
 
             var n = (file + " " + description).ToLowerInvariant().Replace("_", " ").Replace("-", " ");
             bool Has(params string[] k) => k.Any(n.Contains);
 
             if (Has("baryta", "platine", "fibre", "fiber", "slickrock metallic", "colorado fiber", "photo rag pearl", "photo rag satin"))
-                return "Baryta";
+                return (Baryta, false);
             if (Has("luster", "lustre", "polar pearl", "pearl", "satin", "semigloss", "semi gloss", "silk"))
-                return "Ultra Premium Photo Paper Luster";
+                return (Luster, false);
             if (Has("gloss"))
-                return "Premium Photo Paper Glossy";
+                return (Glossy, false);
             if (Has("canvas"))
-                return "Canvas Matte";
+                return (CanvasM, false);
             if (Has("watercolor", "aquarelle", "william turner", "museum etching", "cold press", "torchon"))
-                return "Watercolor Paper Radiant White";
+                return ("Watercolor Paper Radiant White", false);
             if (Has("presentation", "proof"))
-                return "Presentation Paper Matte";
+                return ("Presentation Paper Matte", false);
             if (Has("entrada", "rag", "matte", "velvet", "lasal", "palo duro", "aurora", "juniper", "somerset", "cotton", "smooth", "ultrasmooth", "etching"))
-                return "Velvet Fine Art Paper";
-            return "Fine Art Matte";
+                return (Velvet, false);
+            return ("Fine Art Matte", false);
         }
 
         public static bool GuessHidden(string file)

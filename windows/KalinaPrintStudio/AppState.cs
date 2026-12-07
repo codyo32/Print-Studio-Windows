@@ -389,8 +389,8 @@ namespace KalinaPrintStudio
             {
                 var p = SelectedPaper;
                 if (p == null) return "";
-                var media = PaperCatalog.MediaHint(p.Id, p.Name);
-                return $"Printer media: {media}";
+                var (media, fromMaker) = PaperCatalog.MediaFor(p.Id, p.Name);
+                return $"Printer media: {media} · {(fromMaker ? "paper maker's setting" : "best guess, maker publishes none")}";
             }
         }
 

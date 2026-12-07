@@ -96,8 +96,10 @@ fine-art media types.
 With a driver that lists its media types to Windows, as current Epson drivers do (SC-P900, P700 and others), you don't
 have to set anything up. When you pick a paper, the app builds the driver settings for you:
 
-- **Media type:** the one the paper maker recommends, e.g. Baryta for Canson Baryta Photographique or Watercolor
-  Paper Radiant White for Moab Entrada Bright. Epson papers get the media type with the same name.
+- **Media type:** the one the paper maker publishes for the SC-P900, e.g. Velvet Fine Art Paper for Canson Rag
+  Photographique and Hahnemühle Photo Rag, Baryta for Hahnemühle FineArt Baryta, Ultra Premium Photo Paper Luster
+  for Red River Palo Duro. Moab papers use the setting in Moab's profile file name. Epson papers get the media type
+  with the same name. Where the maker publishes nothing, the app makes a best guess and says so under the paper.
 - **High Quality**
 - **Borderless** when the layout is Full bleed
 - **Windows color management off**
