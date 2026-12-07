@@ -28,4 +28,4 @@ document to the app. You can also drag a TIFF/JPEG/PNG onto the app window.
 ## Easiest way: let Claude do it
 Open this folder in Claude Code or Cowork and paste the prompt from `PROMPT-FOR-CLAUDE.txt`.
 
-See README.md for what every control does.
+See README-mac.md for what every control does.

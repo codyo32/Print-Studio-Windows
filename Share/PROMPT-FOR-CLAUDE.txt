@@ -1,4 +1,4 @@
-This folder is a small native Mac app, Kalina Print Studio, that replaces Photoshop's print dialog for an Epson SC-P900. Read START-HERE.md and README.md first.
+This folder is a small native Mac app, Kalina Print Studio, that replaces Photoshop's print dialog for an Epson SC-P900. Read START-HERE.md and README-mac.md first.
 
 Please:
 1. Check that I have Xcode command line tools and macOS 13+, and help me install them if not.
