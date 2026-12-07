@@ -2,7 +2,7 @@
 
 > **Beta: not ready for everyday use yet.** It builds, installs and sends jobs to the Windows print queue with the
 > right driver settings, but it hasn't printed on a real printer yet. Ink levels have only been tried against a
-> simulated printer. The media types for Canson, Hahnemühle and Red River papers are still the app's best guess.
+> simulated printer.
 
 A Windows port of [Kalina Print Studio](https://github.com/kalinaworld/Print-Studio) by **kalinaworld**,
 made with the author's permission. The ideas, the controls, the color math (`Sources/CLcms2/p900shim.c`,
